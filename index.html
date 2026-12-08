@@ -3822,6 +3822,19 @@ window.addEventListener('error', function(ev){
   }
 });
 </script>
+<script>
+/* Captura o link de "Esqueci minha senha" antes do widget da Netlify e limpa a URL,
+   para que o site mostre a tela "Criar nova senha" em vez de logar direto. */
+(function(){
+  try{
+    var m=(location.hash||'').match(/recovery_token=([^&]+)/);
+    if(m){
+      window.__recoveryToken=decodeURIComponent(m[1]);
+      history.replaceState(null,'',location.pathname+location.search);
+    }
+  }catch(e){}
+})();
+</script>
 <script src="https://identity.netlify.com/v1/netlify-identity-widget.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"></script>
 </head>
@@ -3859,10 +3872,12 @@ window.addEventListener('error', function(ev){
       <button type="button" class="auth-close" id="authClose">✕ Fechar</button>
     </div>
     <div id="authName" style="display:none"><label for="authNameInput">Nome</label><input id="authNameInput" type="text" autocomplete="name" placeholder="Seu nome" maxlength="40"></div>
-    <label for="authEmail">E-mail</label>
-    <input id="authEmail" type="email" autocomplete="email" placeholder="seu@email.com">
-    <div id="authPassWrap"><label for="authPass">Senha</label>
+    <div id="authEmailWrap"><label for="authEmail">E-mail</label>
+    <input id="authEmail" type="email" autocomplete="email" placeholder="seu@email.com"></div>
+    <div id="authPassWrap"><label for="authPass" id="authPassLabel">Senha</label>
     <input id="authPass" type="password" autocomplete="current-password" placeholder="Digite sua senha"></div>
+    <div id="authPass2Wrap" style="display:none"><label for="authPass2">Confirmar nova senha</label>
+    <input id="authPass2" type="password" autocomplete="new-password" placeholder="Repita a nova senha"></div>
     <button type="button" class="auth-submit" id="authSubmit">Entrar</button>
     <div class="auth-msg" id="authMsg"></div>
     <div class="auth-links">
@@ -4699,18 +4714,31 @@ const AUTH = {
   close(){ const o=this.el('authOverlay'); if(o) o.classList.remove('open'); this.busy=false; this.el('authSubmit').disabled=false; },
   setMode(m){
     this.mode=m;
-    const t={login:'🔑 Entrar na Conta',signup:'✨ Criar Conta Grátis',recover:'🔑 Recuperar Senha'}[m];
+    const t={login:'🔑 Entrar na Conta',signup:'✨ Criar Conta Grátis',recover:'🔑 Recuperar Senha',reset:'🔑 Criar Nova Senha'}[m];
     this.el('authTitle').textContent=t;
     this.el('authName').style.display=m==='signup'?'block':'none';
+    this.el('authEmailWrap').style.display=m==='reset'?'none':'block';
     this.el('authPassWrap').style.display=m==='recover'?'none':'block';
-    this.el('authPass').autocomplete=m==='signup'?'new-password':'current-password';
-    this.el('authSubmit').textContent={login:'Entrar',signup:'Cadastrar',recover:'Enviar link de recuperação'}[m];
+    this.el('authPass2Wrap').style.display=m==='reset'?'block':'none';
+    this.el('authPassLabel').textContent=m==='reset'?'Nova senha':'Senha';
+    this.el('authPass').autocomplete=(m==='signup'||m==='reset')?'new-password':'current-password';
+    this.el('authPass').placeholder=m==='reset'?'Digite a nova senha (mín. 6 caracteres)':'Digite sua senha';
+    this.el('authSubmit').textContent={login:'Entrar',signup:'Cadastrar',recover:'Enviar link de recuperação',reset:'Salvar nova senha'}[m];
     this.el('authToggle').textContent=m==='login'?'Não tem conta? Cadastre-se grátis':'Já tem conta? Entrar';
+    this.el('authToggle').style.display=m==='reset'?'none':'';
     this.el('authForgot').style.display=m==='login'?'':'none';
     this.msg('');
   },
+  openReset(token){
+    this.resetToken=token;
+    this.setMode('reset');
+    this.el('authPass').value=''; this.el('authPass2').value='';
+    this.el('authOverlay').classList.add('open');
+    setTimeout(()=>{ const f=this.el('authPass'); if(f) f.focus(); },30);
+  },
   msg(text,kind){ const m=this.el('authMsg'); m.textContent=text||''; m.className='auth-msg'+(kind?' '+kind:''); },
   friendly(err){
+    if(this.mode==='reset') return 'Este link de recuperação expirou ou já foi usado. Peça um novo em “Esqueci minha senha”.';
     const raw=String((err && ((err.json && (err.json.error_description||err.json.msg||err.json.error)) || err.message)) || err || '').toLowerCase();
     if(raw.includes('not confirmed')||raw.includes('confirm')) return 'Confirme seu e-mail (veja a caixa de entrada e o spam) antes de entrar.';
     if(raw.includes('invalid')||raw.includes('no user')||raw.includes('password')) return 'E-mail ou senha incorretos.';
@@ -4722,6 +4750,27 @@ const AUTH = {
     if(this.busy) return;
     const gt=this.gotrue();
     if(!gt){ this.msg('O login requer que o site esteja aberto pelo link da Netlify.','err'); return; }
+    if(this.mode==='reset'){
+      const np=this.el('authPass').value, np2=this.el('authPass2').value;
+      if(np.length<6){ this.msg('A nova senha deve ter pelo menos 6 caracteres.','err'); return; }
+      if(np!==np2){ this.msg('As senhas não conferem. Digite a mesma senha nos dois campos.','err'); return; }
+      this.busy=true; this.el('authSubmit').disabled=true; this.msg('Salvando...');
+      try{
+        const user=await gt.recover(this.resetToken,true);
+        await user.update({password:np});
+        this.resetToken=null;
+        this.busy=false;
+        await CLOUD.handleLogin(user);
+        S.createMsg='✅ Senha alterada com sucesso! Você já está conectado.';
+        view();
+        this.el('authPass').value=''; this.el('authPass2').value='';
+      }catch(err){
+        this.msg(this.friendly(err),'err');
+        this.el('authForgot').style.display='';
+      }
+      this.busy=false; this.el('authSubmit').disabled=false;
+      return;
+    }
     const email=this.el('authEmail').value.trim();
     const pass=this.el('authPass').value;
     const name=this.el('authNameInput').value.trim();
@@ -4765,6 +4814,7 @@ const AUTH = {
   }
 };
 AUTH.bind();
+if(window.__recoveryToken){ const tk=window.__recoveryToken; window.__recoveryToken=null; setTimeout(()=>AUTH.openReset(tk),0); }
 
 function createFreeGeneralDeck(){
   return {
