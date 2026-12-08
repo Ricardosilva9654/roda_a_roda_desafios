@@ -110,7 +110,7 @@ const LEGACY_PLANS = [
 const DEFAULT_FREE_PLAN = {
   trialDays: 3,
   customDeckLimit: 1,
-  customWordLimit: 5,
+  customWordLimit: 15,
   allowAiInTrial: false,
   allowOnlineRoomInTrial: true,
   freeFixedIds: ["free_general", "free_pop"]
@@ -623,7 +623,7 @@ exports.handler = async (event, context) => {
         const sanitizedFree = {
           trialDays: Math.max(0, Math.min(365, parseInt(inc.trialDays, 10) || 0)),
           customDeckLimit: Math.max(0, Math.min(50, parseInt(inc.customDeckLimit, 10) || 0)),
-          customWordLimit: Math.max(1, Math.min(100, parseInt(inc.customWordLimit, 10) || 5)),
+          customWordLimit: Math.max(1, Math.min(100, parseInt(inc.customWordLimit, 10) || 15)),
           allowAiInTrial: Boolean(inc.allowAiInTrial),
           allowOnlineRoomInTrial: inc.allowOnlineRoomInTrial !== false,
           freeFixedIds: rawIds
@@ -906,10 +906,11 @@ exports.handler = async (event, context) => {
       updatedAt: now
     };
 
-    if (!record.trialStartedAt || Number(record.trialStartedAt) <= 0) {
-      record.trialStartedAt = defaultTrialStart;
-    } else if (clientTrialStart > 0 && clientTrialStart < Number(record.trialStartedAt)) {
-      record.trialStartedAt = clientTrialStart;
+    // O teste grátis conta a partir da criação da conta (nunca do dispositivo)
+    if (accountCreatedMs > 0) {
+      record.trialStartedAt = accountCreatedMs;
+    } else if (!record.trialStartedAt || Number(record.trialStartedAt) <= 0) {
+      record.trialStartedAt = now;
     }
 
     if (record.unlocked && Number(record.expiresAt) > 0 && now > Number(record.expiresAt)) {
