@@ -3812,6 +3812,29 @@ body.is-fullscreen:not(.is-match):not(.is-setup) main#app {
 .auth-msg.ok{ color:#15803d; }
 @media (max-width:560px){ .auth-overlay{ padding:12px; } .auth-modal{ padding:22px 18px 20px; border-radius:22px; } }
 
+/* ===== CONTADOR DO TESTE GRÁTIS (cabeçalho) ===== */
+.hero-trial-chip{ display:inline-flex; align-items:center; gap:4px; margin-right:6px; padding:6px 11px; border-radius:999px; font-size:12px; font-weight:800; white-space:nowrap; color:#FFE073; border:1.5px solid rgba(255,224,115,.6); background:rgba(255,224,115,.12); }
+.hero-trial-chip.ended{ color:#FFD0D0; border-color:rgba(255,160,160,.6); background:rgba(255,120,120,.12); }
+.trial-strip{ display:none; }
+.trial-strip .hero-trial-chip{ margin:0; color:#7A4B00; background:#FFF3C4; border-color:#E5B122; font-size:12.5px; }
+.trial-strip .hero-trial-chip.ended{ color:#8A1C1C; background:#FFE3E3; border-color:#E08A8A; }
+@media (max-width:560px){
+  .toolbar .hero-trial-chip{ display:none; }
+  .trial-strip.has{ display:flex; justify-content:center; margin:6px 0 0; }
+  body.is-match .trial-strip, body.is-fullscreen .trial-strip{ display:none !important; }
+  body:not(.is-fullscreen) .hero-account-name{ display:none; }
+  body:not(.is-fullscreen) #homeBtn{ padding:7px 10px; flex:0 0 auto; }
+  body:not(.is-fullscreen) #homeBtn .home-label{ display:none; }
+  body:not(.is-fullscreen) #homeBtn::before{ content:'🏠'; font-size:15px; }
+  body:not(.is-fullscreen) .hero-account-pill > span:first-child{ display:none; }
+  body:not(.is-fullscreen) .hero h1{ font-size:17px; }
+  body:not(.is-fullscreen) .hero-brand{ gap:8px; }
+  body:not(.is-fullscreen) .hero-logo{ width:36px; height:36px; }
+  body:not(.is-fullscreen) .toolbar{ gap:4px; }
+  body:not(.is-fullscreen) .hero-account-pill{ padding:4px 5px; }
+  body:not(.is-fullscreen) .hero{ padding-left:14px; padding-right:12px; }
+}
+
 /* ===== RODAPÉ LEGAL ===== */
 .site-footer{ margin-top:14px; padding:10px 8px 4px; text-align:center; font-size:12.5px; color:var(--mut); display:flex; flex-wrap:wrap; gap:4px 10px; justify-content:center; }
 .site-footer a{ color:var(--mut); font-weight:700; text-decoration:underline; }
@@ -3865,12 +3888,13 @@ window.addEventListener('error', function(ev){
     </div>
     <div class="toolbar">
       <span id="heroAccountSlot" class="hero-account-slot"></span>
-      <button class="tbtn" id="homeBtn" title="Voltar para a tela inicial" style="display:none">🏠 Tela inicial</button>
+      <button class="tbtn" id="homeBtn" title="Voltar para a tela inicial" style="display:none"><span class="home-label">🏠 Tela inicial</span></button>
       <button class="tbtn tbtn-icon active" id="bgmBtn" title="Música de suspense: ligada" aria-label="Música de suspense">🎵</button>
       <button class="tbtn tbtn-icon active" id="mt" title="Efeitos sonoros: ligados" aria-label="Efeitos sonoros">🔊</button>
       <button class="tbtn" id="fsBtn" title="Alternar modo tela cheia">⛶ Tela cheia</button>
     </div>
   </header>
+  <div id="trialStrip" class="trial-strip"></div>
 
   <main id="app"></main>
 
@@ -3919,7 +3943,10 @@ const GENERAL_KNOWLEDGE_P=[
 ["Curiosidades","AURORA BOREAL","Fenômeno luminoso colorido observado nos céus polares."],
 ["Meio Ambiente","RECICLAGEM DE RESIDUOS","Processo de reaproveitamento de materiais descartados."],
 ["Literatura","DOM QUIXOTE","Clássico romance espanhol escrito por Miguel de Cervantes."],
-["História Mundial","RENASCIMENTO CULTURAL","Movimento artístico e científico que marcou a Europa."]
+["História Mundial","RENASCIMENTO CULTURAL","Movimento artístico e científico que marcou a Europa."],
+["Geografia","MONTE EVEREST","Montanha mais alta do mundo, no Himalaia."],
+["História do Brasil","INDEPENDENCIA DO BRASIL","Marco de 1822 que separou o país de Portugal."],
+["Ciência","SISTEMA SOLAR","Conjunto formado pelo Sol e pelos planetas que giram ao redor dele."]
 ];
 
 const FREE_CULTURA_POP_P=[
@@ -3934,7 +3961,10 @@ const FREE_CULTURA_POP_P=[
 ["Séries","FRIENDS","Comédia clássica sobre seis amigos inseparáveis em Nova York."],
 ["Música","ROCK IN RIO","Um dos maiores festivais de música e entretenimento do planeta."],
 ["Cinema","TITANIC","Romance épico dirigido por James Cameron a bordo de um transatlântico."],
-["Animação","TOY STORY","Primeiro longa-metragem totalmente animado por computador da Pixar."]
+["Animação","TOY STORY","Primeiro longa-metragem totalmente animado por computador da Pixar."],
+["Séries","GAME OF THRONES","Série de fantasia sobre a disputa pelo Trono de Ferro."],
+["Música Internacional","THE BEATLES","Banda britânica que marcou a história do rock nos anos 60."],
+["Cinema","HOMEM ARANHA","Super-herói que ganhou poderes após ser picado por uma aranha."]
 ];
 
 const AVATAR_CATALOG = [
@@ -4423,11 +4453,13 @@ const LEGACY_STORAGE_KEY='roda_desafios_custom_v5';
 const DEFAULT_FREE_PLAN_RULES = {
   trialDays: 3,
   customDeckLimit: 1,
-  customWordLimit: 5,
+  customWordLimit: 15,
   allowAiInTrial: false,
   allowOnlineRoomInTrial: true,
   freeFixedIds: ['free_general', 'free_pop']
 };
+/* Sem login e após o fim do teste: somente este tema fixo fica liberado */
+const BASE_FREE_FIXED_IDS = ['free_general'];
 function getFreePlanRules(){
   if(S && S.freePlanRules && typeof S.freePlanRules === 'object') return { ...DEFAULT_FREE_PLAN_RULES, ...S.freePlanRules };
   try{
@@ -4436,19 +4468,26 @@ function getFreePlanRules(){
   }catch(e){}
   return { ...DEFAULT_FREE_PLAN_RULES };
 }
+function getTrialDays(){
+  return Math.max(0, Number(getFreePlanRules().trialDays) || 0);
+}
 function getTrialDurationMs(){
-  const days = Math.max(0, Number(getFreePlanRules().trialDays) || 0);
-  return days * 24 * 60 * 60 * 1000;
+  return getTrialDays() * 24 * 60 * 60 * 1000;
+}
+function getTrialLabel(){
+  const d = getTrialDays();
+  return d + (d === 1 ? ' dia' : ' dias') + ' (' + (d * 24) + 'h)';
 }
 function getFreeCustomDeckLimit(){
   return Math.max(0, Number(getFreePlanRules().customDeckLimit) || 0);
 }
 function getFreeCustomWordLimit(){
-  return Math.max(1, Number(getFreePlanRules().customWordLimit) || 5);
+  /* 5 era o limite antigo salvo no painel; o limite atual padrão é 15 */
+  const v = Number(getFreePlanRules().customWordLimit) || 15;
+  return v === 5 ? 15 : Math.max(1, v);
 }
 function canUseAiFeature(){
-  if(isSubscriberActive()) return true;
-  return Boolean(getFreePlanRules().allowAiInTrial) && isFreeTrialActive();
+  return isSubscriberActive();
 }
 function canCreateOnlineRoomFeature(){
   if(isSubscriberActive()) return true;
@@ -4565,10 +4604,8 @@ const CLOUD = {
     store.expiresAt = active ? exp : 0;
     store.boundDeviceId = active ? (rec.deviceId || getDeviceFingerprint()) : '';
     store.activeCode = active ? (rec.activeCode || '') : '';
-    if(typeof rec.trialStartedAt === 'number' && rec.trialStartedAt > 0){
-      if(!store.trialStartedAt || rec.trialStartedAt < store.trialStartedAt){
-        store.trialStartedAt = rec.trialStartedAt;
-      }
+    if(Number(rec.trialStartedAt) > 0){
+      store.trialStartedAt = Number(rec.trialStartedAt); /* valor oficial do servidor (data de cadastro da conta) */
     }
     if(Array.isArray(rec.customDecks)){
       store.decks = buildRenewedCatalog(rec.customDecks);
@@ -4591,7 +4628,7 @@ const CLOUD = {
     if(isFreshLogin) rotateSessionToken();
     this.syncing = true;
     const res = await this.callLicenseApi('claim_session', {
-      trialStartedAt: store.trialStartedAt || Date.now()
+      trialStartedAt: 0
     });
     this.syncing = false;
     if(res.ok && res.record){
@@ -4604,7 +4641,7 @@ const CLOUD = {
   async verifyHeartbeat(){
     if(!this.user) return;
     const res = await this.callLicenseApi('verify_session', {
-      trialStartedAt: store.trialStartedAt || Date.now()
+      trialStartedAt: 0
     });
     if(res && res.conflict){
       // Outro dispositivo assumiu a sessão desta conta!
@@ -4645,6 +4682,7 @@ const CLOUD = {
     store.expiresAt = 0;
     store.boundDeviceId = '';
     store.activeCode = '';
+    store.trialStartedAt = 0;
     saveStore();
     checkPlanExpiration();
     if(callWidgetLogout && this.isAvailable()){
@@ -4662,6 +4700,7 @@ const CLOUD = {
       cloud: true,
       createdAt: Date.now()
     };
+    { const ca = Date.parse(user.created_at || ''); if(ca > 0) store.trialStartedAt = ca; }
     saveStore();
     try{ window.netlifyIdentity.close(); }catch(e){}
     try{ AUTH.close(); }catch(e){}
@@ -4688,6 +4727,7 @@ const CLOUD = {
           cloud: true,
           createdAt: Date.now()
         };
+        { const ca = Date.parse(user.created_at || ''); if(ca > 0) store.trialStartedAt = ca; }
         saveStore();
         await this.claimSessionAndSync(false);
         this.startHeartbeat();
@@ -4908,7 +4948,7 @@ function loadState(){
       const boundDeviceId=d.boundDeviceId||'';
       const isSameDevice=!boundDeviceId || boundDeviceId===currentDeviceId;
       const unlocked=(isPlanExpired || !isSameDevice)?false:!!d.unlocked;
-      const trialStartedAt=(Number(d.trialStartedAt)>0)?Number(d.trialStartedAt):now;
+      const trialStartedAt=(d.account && d.account.cloud && Number(d.trialStartedAt)>0)?Number(d.trialStartedAt):0;
       const validSel=decks.some(dk=>dk.id===d.selectedDeckId) ? d.selectedDeckId : 'free_general';
       const st={
         catalogVersion:'v20',
@@ -4933,7 +4973,7 @@ function loadState(){
     catalogVersion:'v20',
     decks:buildRenewedCatalog([]),
     selectedDeckId:'free_general',
-    trialStartedAt:now,
+    trialStartedAt:0,
     unlocked:false,
     planName:'',
     expiresAt:0,
@@ -4957,8 +4997,15 @@ function applySchoolBranding(){
   if(subEl) subEl.textContent='Desafios';
 }
 
+function isLoggedIn(){
+  return !!(store.account && store.account.cloud);
+}
+
+/* O teste grátis só existe para contas cadastradas e conta a partir do cadastro da conta */
 function getTrialRemainingMs(){
-  const start = Number(store.trialStartedAt) || Date.now();
+  if(!isLoggedIn()) return 0;
+  const start = Number(store.trialStartedAt) || 0;
+  if(start <= 0) return 0;
   return Math.max(0, (start + getTrialDurationMs()) - Date.now());
 }
 
@@ -4966,15 +5013,25 @@ function isFreeTrialActive(){
   return getTrialRemainingMs() > 0;
 }
 
+function hasTrialEnded(){
+  return isLoggedIn() && Number(store.trialStartedAt) > 0 && getTrialRemainingMs() <= 0;
+}
+
+/* 'sub' = assinante | 'trial' = conta em teste grátis | 'free' = sem login ou teste encerrado */
+function getAccessTier(){
+  if(isSubscriberActive()) return 'sub';
+  if(isFreeTrialActive()) return 'trial';
+  return 'free';
+}
+
 function formatTrialRemainingText(){
   const remMs = getTrialRemainingMs();
   if(remMs <= 0) return '0h';
-  const totalHours = Math.ceil(remMs / (60 * 60 * 1000));
-  const days = Math.floor(totalHours / 24);
-  const hours = totalHours % 24;
-  if(days > 0 && hours > 0) return `${days} dia(s) e ${hours}h`;
-  if(days > 0) return `${days} dia(s)`;
-  return `${hours} hora(s)`;
+  const totalMin = Math.ceil(remMs / 60000);
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if(hours > 0) return hours + 'h ' + String(mins).padStart(2,'0') + 'min';
+  return mins + ' min';
 }
 
 function isSubscriberActive(){
@@ -4995,18 +5052,28 @@ function getFreeCustomDecks(){
   return store.decks.filter(d=>!d.isFreeFixed && !d.isPreset);
 }
 
+/* Temas manuais mais antigos primeiro (ids deck_<timestamp>) */
+function getManualDecksOldestFirst(){
+  const num = d => { const m = String(d.id||'').match(/(\d{6,})/); return m ? Number(m[1]) : 0; };
+  return getFreeCustomDecks().filter(d=>!d.isAiGenerated).slice().sort((a,b)=>num(a)-num(b));
+}
+
 function canUseDeckInCurrentPlan(deck){
   if(!deck) return false;
-  if(isSubscriberActive()) return true;
+  const tier = getAccessTier();
+  if(tier === 'sub') return true;
   const rules = getFreePlanRules();
   if(deck.isFreeFixed){
-    const allowedIds = Array.isArray(rules.freeFixedIds) ? rules.freeFixedIds : ['free_general', 'free_pop'];
+    const trialIds = Array.isArray(rules.freeFixedIds) ? rules.freeFixedIds : ['free_general', 'free_pop'];
+    const allowedIds = tier === 'trial' ? trialIds : BASE_FREE_FIXED_IDS;
     return allowedIds.includes(deck.id);
   }
+  if(deck.isPreset || deck.isAiGenerated) return false;
+  if(!Array.isArray(deck.items) || deck.items.length > getFreeCustomWordLimit()) return false;
+  if(tier === 'trial') return true; /* teste grátis: temas manuais sem limite de quantidade */
   const deckLimit = getFreeCustomDeckLimit();
   if(deckLimit <= 0) return false;
-  const freeCustoms = getFreeCustomDecks().slice(0, deckLimit);
-  return freeCustoms.some(d => d.id === deck.id) && deck.items.length <= getFreeCustomWordLimit();
+  return getManualDecksOldestFirst().slice(0, deckLimit).some(d => d.id === deck.id);
 }
 
 function selectDeckAndNotify(id, goPlay = false){
@@ -5114,7 +5181,9 @@ function getActiveWords(){
   if(!found || !canUseDeckInCurrentPlan(found)){
     found=store.decks.find(d=>d.isFreeFixed) || store.decks[0];
   }
-  return (found && found.items && found.items.length)?found.items:GENERAL_KNOWLEDGE_P;
+  let items=(found && found.items && found.items.length)?found.items:GENERAL_KNOWLEDGE_P;
+  if(!isSubscriberActive()) items=items.slice(0,getFreeCustomWordLimit()); /* partida gratuita: no máximo 15 palavras */
+  return items;
 }
 
 /* Cronômetro automático de 30 segundos por vez (na 1ª rodada aguarda o 1º movimento) */
@@ -5958,9 +6027,11 @@ function renderPlansSection(expired){
   const remText=formatTrialRemainingText();
   const title=store.unlocked
     ? `👑 Planos e Assinatura (Ativo: ${esc(store.planName)})`
-    : expired
-      ? '👑 Seu Teste Grátis de 3 Dias Terminou — Cadastre-se e Ative um Plano'
-      : '👑 Teste Grátis (3 Dias) e Planos Disponíveis';
+    : trialActive
+      ? `👑 Teste Grátis ativo (restam ${remText}) e Planos Disponíveis`
+      : isLoggedIn()
+        ? '👑 Seu Teste Grátis Terminou — Ative um Plano'
+        : `👑 Crie sua conta e ganhe ${getTrialLabel()} grátis — Planos Disponíveis`;
 
   const allPlans = getPublicPlansList();
   const plans = allPlans.filter(p => p.active !== false);
@@ -6154,22 +6225,22 @@ function renderPlansSection(expired){
             return `
             <div style="margin-top:10px;background:#FFFFFF;color:#0E2044;border:1.5px solid #CBD5E1;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px">
               <div style="display:flex;gap:10px;flex-wrap:wrap">
-                <label style="flex:1;min-width:140px;font-size:12px;font-weight:700;margin:0">Dias de Teste Grátis (0 = sem prazo)
+                <label style="flex:1;min-width:140px;font-size:12px;font-weight:700;margin:0">Dias de Teste Grátis (a partir do cadastro)
                   <input type="number" min="0" max="365" data-free-field="trialDays" value="${esc(String(fp.trialDays ?? 3))}" style="width:100%;padding:6px 8px;font-size:13px">
                 </label>
-                <label style="flex:1;min-width:140px;font-size:12px;font-weight:700;margin:0">Temas Manuais Permitidos
+                <label style="flex:1;min-width:140px;font-size:12px;font-weight:700;margin:0">Temas Manuais (sem login / após o teste)
                   <input type="number" min="0" max="50" data-free-field="customDeckLimit" value="${esc(String(fp.customDeckLimit ?? 1))}" style="width:100%;padding:6px 8px;font-size:13px">
                 </label>
                 <label style="flex:1;min-width:140px;font-size:12px;font-weight:700;margin:0">Máx. Palavras por Tema Manual
-                  <input type="number" min="1" max="100" data-free-field="customWordLimit" value="${esc(String(fp.customWordLimit ?? 5))}" style="width:100%;padding:6px 8px;font-size:13px">
+                  <input type="number" min="1" max="100" data-free-field="customWordLimit" value="${esc(String(fp.customWordLimit ?? 15))}" style="width:100%;padding:6px 8px;font-size:13px">
                 </label>
               </div>
               <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;font-weight:700">
                 <label style="display:flex;align-items:center;gap:5px;margin:0">
-                  <input type="checkbox" data-free-fixed="free_general" ${fixedIds.includes('free_general')?'checked':''}> Liberar "Conhecimentos Gerais"
+                  <input type="checkbox" data-free-fixed="free_general" ${fixedIds.includes('free_general')?'checked':''}> Teste: liberar "Conhecimentos Gerais"
                 </label>
                 <label style="display:flex;align-items:center;gap:5px;margin:0">
-                  <input type="checkbox" data-free-fixed="free_pop" ${fixedIds.includes('free_pop')?'checked':''}> Liberar "Cultura Pop"
+                  <input type="checkbox" data-free-fixed="free_pop" ${fixedIds.includes('free_pop')?'checked':''}> Teste: liberar "Cultura Pop"
                 </label>
                 <label style="display:flex;align-items:center;gap:5px;margin:0">
                   <input type="checkbox" data-free-field="allowAiInTrial" ${fp.allowAiInTrial?'checked':''}> Liberar Gerador IA no Teste Grátis
@@ -6265,13 +6336,14 @@ function renderPlansSection(expired){
 
       <div style="background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;font-size:13.5px;line-height:1.5">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-          <strong style="font-size:15px;color:var(--navy)">🎁 Como funciona o Teste Grátis (3 Dias / 72h) e as Assinaturas</strong>
-          <span class="school-badge" style="margin:0">${store.unlocked ? 'Plano Ativo' : (trialActive ? `Teste Grátis: restam ${remText}` : 'Período de teste encerrado')}</span>
+          <strong style="font-size:15px;color:var(--navy)">🎁 Como funciona: Sem login, Teste Grátis (${getTrialLabel()}) e Assinatura</strong>
+          <span class="school-badge" style="margin:0">${store.unlocked ? 'Plano Ativo' : (trialActive ? `Teste Grátis: restam ${remText}` : (isLoggedIn() ? 'Teste encerrado' : 'Sem login'))}</span>
         </div>
         <ul style="margin:4px 0 0 18px;padding:0;color:var(--ink)">
-          <li><strong>Teste Grátis (3 dias):</strong> Libera os <strong>2 temas fixos abertos</strong> (<em>Conhecimentos Gerais</em> e <em>Cultura Pop</em>) + <strong>1 tema editável manualmente</strong> (até ${getFreeCustomWordLimit()} palavras) + 1 sala online de teste.</li>
-          <li><strong>Exclusivo Assinantes:</strong> Desbloqueia todos os <strong>10 temas exclusivos com cadeado 🔒</strong>, o <strong>🪄 Gerador Automático de Desafios por IA</strong>, temas manuais ilimitados e salas online ilimitadas.</li>
-          <li><strong>Salas Online em Grupo:</strong> Basta que o <strong>anfitrião</strong> que cria a sala tenha assinatura ativa. Os <strong>convidados jogam gratuitamente</strong>, precisando apenas entrar ou criar uma conta gratuita antes de acessar a sala!</li>
+          <li><strong>Sem login:</strong> 1 tema fixo (<em>Conhecimentos Gerais</em>, até ${getFreeCustomWordLimit()} palavras) + 1 tema manual de até ${getFreeCustomWordLimit()} palavras. Modo online e Gerador por IA bloqueados. Não há contador de tempo.</li>
+          <li><strong>Teste Grátis (${getTrialLabel()} a partir do cadastro da conta):</strong> temas <em>Conhecimentos Gerais</em> e <em>Cultura Pop</em> (até ${getFreeCustomWordLimit()} palavras), criação de temas manuais ilimitados (até ${getFreeCustomWordLimit()} palavras cada)${getFreePlanRules().allowOnlineRoomInTrial ? ' e sala online como anfitrião' : ''}. Ao terminar, os temas criados são bloqueados e a conta volta ao modo sem login.</li>
+          <li><strong>Assinatura:</strong> acesso ilimitado a todos os temas do catálogo, <strong>🪄 Gerador Automático de Desafios por IA</strong>, temas manuais ilimitados e salas online ilimitadas.</li>
+          <li><strong>Salas Online em Grupo:</strong> basta que o <strong>anfitrião</strong> tenha assinatura ativa (ou teste ativo). Os <strong>convidados jogam gratuitamente</strong>, precisando apenas entrar ou criar uma conta gratuita!</li>
         </ul>
       </div>
 
@@ -6328,11 +6400,15 @@ function renderCreateTab(){
   const maxFreeDecks=getFreeCustomDeckLimit();
   const hasFreeSlotAvailable=!isSub && maxFreeDecks>0 && (freeCustoms.length<maxFreeDecks || freeCustoms.slice(0,maxFreeDecks).some(d=>d.id===S.editingDeckId));
 
+  const wl=getFreeCustomWordLimit();
+  const onlineTxt=getFreePlanRules().allowOnlineRoomInTrial ? ', salas online' : '';
   const trialInfo=isSub
-    ? `<span>👑 <strong>Plano Ativo (${esc(store.planName)}):</strong> Todos os 12 temas do catálogo, temas manuais ilimitados e o <strong>Gerador Automático por IA</strong> estão liberados!</span>`
+    ? `<span>👑 <strong>Plano Ativo (${esc(store.planName)}):</strong> Todos os temas do catálogo, temas manuais ilimitados, o <strong>Gerador Automático por IA</strong> e salas online estão liberados!</span>`
     : trialActive
-      ? `<span>🎁 <strong>Teste Grátis Ativo (restam ${remText}):</strong> Estão liberados os <strong>2 temas fixos abertos</strong> (<em>Conhecimentos Gerais</em> e <em>Cultura Pop</em>) + <strong>1 tema manual editável</strong> (até ${getFreeCustomWordLimit()} palavras). Os demais temas e o gerador automático são exclusivos para assinantes.</span>`
-      : `<span>🆓 <strong>Modo Gratuito:</strong> Estão liberados os <strong>2 temas fixos abertos</strong> + <strong>1 tema manual editável</strong> (até ${getFreeCustomWordLimit()} palavras). Assine um plano para desbloquear todo o catálogo e o gerador automático!</span>`;
+      ? `<span>🎁 <strong>Teste Grátis ativo (restam ${remText}):</strong> temas <em>Conhecimentos Gerais</em> e <em>Cultura Pop</em> (até ${wl} palavras), <strong>criação de temas manuais ilimitados</strong> (até ${wl} palavras cada)${onlineTxt}. Quando o teste terminar, os temas criados serão bloqueados (fica liberado só 1 tema manual). Assine para manter tudo!</span>`
+      : isLoggedIn()
+        ? `<span>🔒 <strong>Seu teste grátis terminou.</strong> Você mantém o tema <em>Conhecimentos Gerais</em> (até ${wl} palavras) e <strong>1 tema manual</strong> de até ${wl} palavras. Os demais temas criados ficam bloqueados até você assinar um plano.</span>`
+        : `<span>🆓 <strong>Modo gratuito (sem login):</strong> tema <em>Conhecimentos Gerais</em> (até ${wl} palavras) e <strong>1 tema manual</strong> de até ${wl} palavras. <strong>Crie sua conta grátis e ganhe ${getTrialLabel()} de teste</strong> com mais temas, temas manuais ilimitados e salas online!</span>`;
 
   const decksHtml=store.decks.map(d=>{
     const isFreeFixed=!!d.isFreeFixed;
@@ -6662,9 +6738,15 @@ function isTeamTakenByOther(teamIdx, excludePeerId = null){
 
 function startHostRoom(){
   checkPlanExpiration();
-  if(!isSubscriberActive() && !isFreeTrialActive()){
+  if(!canCreateOnlineRoomFeature()){
     snd.wrong();
-    S.createMsg='🔒 Seu teste grátis de 3 dias terminou. Para criar uma sala online como anfitrião, ative uma assinatura (seus convidados entram de graça!).';
+    if(!isLoggedIn()){
+      S.createMsg='🔒 O modo online precisa de conta. Crie sua conta grátis e ganhe '+getTrialLabel()+' de teste, ou ative uma assinatura. Seus convidados entram de graça!';
+    }else if(hasTrialEnded()){
+      S.createMsg='🔒 Seu teste grátis terminou. Para criar uma sala online como anfitrião, ative uma assinatura (seus convidados entram de graça!).';
+    }else{
+      S.createMsg='🔒 A criação de salas online está disponível para assinantes. Seus convidados entram de graça!';
+    }
     S.tab='plans';
     S.showPaywall=true;
     view();
@@ -6952,12 +7034,29 @@ function updateHeroAccountUI(){
  }
  if(store.account && store.account.email){
    const label = store.account.name || store.account.email.split('@')[0];
-   slot.innerHTML = `<span class="hero-account-pill" title="${esc(store.account.email)}"><span>👤</span><span class="hero-account-name">${esc(label)}</span><button type="button" class="hero-logout-mini" data-a="logoutAccount" title="Sair da conta">🚪 Sair</button></span>`;
+    const chip = isSubscriberActive() ? '' : (isFreeTrialActive()
+      ? `<span class="hero-trial-chip" id="heroTrialChip" title="Tempo restante do teste grátis">⏳ Teste: <b>${esc(formatTrialRemainingText())}</b></span>`
+      : (hasTrialEnded() ? `<span class="hero-trial-chip ended" id="heroTrialChip" title="Seu teste grátis terminou">Teste encerrado</span>` : ''));
+    slot.innerHTML = chip + `<span class="hero-account-pill" title="${esc(store.account.email)}"><span>👤</span><span class="hero-account-name">${esc(label)}</span><button type="button" class="hero-logout-mini" data-a="logoutAccount" title="Sair da conta">🚪 Sair</button></span>`;
+    { const strip=$('#trialStrip'); if(strip){ strip.innerHTML=chip.replace(' id="heroTrialChip"',''); strip.classList.toggle('has', !!chip); } }
  } else {
+   { const strip=$('#trialStrip'); if(strip){ strip.innerHTML=''; strip.classList.remove('has'); } }
    slot.innerHTML = `<button type="button" class="tbtn active" data-a="openNetlifyLogin" title="Entrar na sua conta ou cadastrar-se">🔑 Entrar</button>`;
  }
 }
 function view(){ viewRender(); syncTurnTimer(); broadcastState(); }
+/* Atualiza o contador do teste e aplica o bloqueio quando o prazo acaba */
+let __trialWasActive = isFreeTrialActive();
+setInterval(()=>{
+  const nowActive = isFreeTrialActive();
+  if(nowActive !== __trialWasActive){
+    __trialWasActive = nowActive;
+    checkPlanExpiration();
+    if(S.ph==='setup') view(); else updateHeroAccountUI();
+  }else if($('#heroTrialChip')){
+    updateHeroAccountUI();
+  }
+}, 30000);
 function viewRender(){
  checkPlanExpiration();
  applySchoolBranding();
@@ -7368,24 +7467,31 @@ function saveCustomDeck(){
   ]);
 
   if(!canPremium){
-    const maxFreeDecks = getFreeCustomDeckLimit();
-    if(maxFreeDecks <= 0){
+    const tier = getAccessTier();
+    const wordCap = getFreeCustomWordLimit();
+    if(items.length > wordCap){
       S.showPaywall=true;
-      S.createMsg='No Modo Gratuito atual a criação de temas manuais está desativada. Assine um plano para criar temas ilimitados!';
+      S.createMsg=`Sem assinatura o tema manual permite até ${wordCap} palavras (você preencheu ${items.length}). Reduza para ${wordCap} ou ative um plano!`;
       view();
       return;
     }
-    if(!isEditing && freeCustoms.length>=maxFreeDecks){
-      S.showPaywall=true;
-      S.createMsg=`No Modo Gratuito / Teste Grátis você pode manter até ${maxFreeDecks} tema(s) manual(is) editável(is). Assine um plano para criar temas ilimitados!`;
-      view();
-      return;
-    }
-    if(items.length > getFreeCustomWordLimit()){
-      S.showPaywall=true;
-      S.createMsg=`No Modo Gratuito o tema personalizado permite até ${getFreeCustomWordLimit()} palavras (você preencheu ${items.length}). Reduza para ${getFreeCustomWordLimit()} ou ative um plano!`;
-      view();
-      return;
+    if(tier !== 'trial'){
+      const maxFreeDecks = getFreeCustomDeckLimit();
+      const manualCount = getManualDecksOldestFirst().length;
+      if(maxFreeDecks <= 0){
+        S.showPaywall=true;
+        S.createMsg='No modo gratuito a criação de temas manuais está desativada. Assine um plano para criar temas ilimitados!';
+        view();
+        return;
+      }
+      if(!isEditing && manualCount >= maxFreeDecks){
+        S.showPaywall=true;
+        S.createMsg = isLoggedIn()
+          ? `Seu teste grátis terminou: no modo gratuito você mantém ${maxFreeDecks} tema manual. Assine um plano para criar temas ilimitados!`
+          : `Sem conta você pode ter ${maxFreeDecks} tema manual. Crie sua conta grátis e ganhe ${getTrialLabel()} de teste com temas manuais ilimitados!`;
+        view();
+        return;
+      }
     }
   }
 
