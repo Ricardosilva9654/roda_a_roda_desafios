@@ -3811,6 +3811,17 @@ body.is-fullscreen:not(.is-match):not(.is-setup) main#app {
 .auth-msg.err{ color:#A61C24; }
 .auth-msg.ok{ color:#15803d; }
 @media (max-width:560px){ .auth-overlay{ padding:12px; } .auth-modal{ padding:22px 18px 20px; border-radius:22px; } }
+
+/* ===== RODAPÉ LEGAL ===== */
+.site-footer{ margin-top:14px; padding:10px 8px 4px; text-align:center; font-size:12.5px; color:var(--mut); display:flex; flex-wrap:wrap; gap:4px 10px; justify-content:center; }
+.site-footer a{ color:var(--mut); font-weight:700; text-decoration:underline; }
+.site-footer a:hover{ color:var(--navy); }
+body.is-match .site-footer, body.is-fullscreen .site-footer{ display:none; }
+.auth-modal label.auth-check{ display:flex; flex-direction:row; align-items:flex-start; gap:10px; margin:14px 0 0; font-size:13.5px; font-weight:700; line-height:1.4; color:#0E2656; cursor:pointer; }
+.auth-modal label.auth-check input{ width:20px; min-width:20px; height:20px; min-height:20px; margin:1px 0 0; padding:0; accent-color:#078744; cursor:pointer; }
+.auth-modal label.auth-check a{ color:#1F3F7A; }
+.plans-legal-note{ margin:14px 4px 0; font-size:13px; color:var(--mut); text-align:center; }
+.plans-legal-note a{ color:var(--mut); font-weight:700; }
 </style>
 
 
@@ -3863,6 +3874,13 @@ window.addEventListener('error', function(ev){
 
   <main id="app"></main>
 
+  <footer class="site-footer" id="siteFooter">
+    <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a>
+    <span>·</span>
+    <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>
+    <span>·</span>
+    <a href="mailto:rodaarodadesafios@gmail.com">Suporte: rodaarodadesafios@gmail.com</a>
+  </footer>
 
 </div>
 <div class="auth-overlay" id="authOverlay" role="dialog" aria-modal="true" aria-labelledby="authTitle">
@@ -3878,6 +3896,7 @@ window.addEventListener('error', function(ev){
     <input id="authPass" type="password" autocomplete="current-password" placeholder="Digite sua senha"></div>
     <div id="authPass2Wrap" style="display:none"><label for="authPass2">Confirmar nova senha</label>
     <input id="authPass2" type="password" autocomplete="new-password" placeholder="Repita a nova senha"></div>
+    <div id="authTermsWrap" style="display:none"><label class="auth-check" for="authTerms"><input type="checkbox" id="authTerms"><span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span></label></div>
     <button type="button" class="auth-submit" id="authSubmit">Entrar</button>
     <div class="auth-msg" id="authMsg"></div>
     <div class="auth-links">
@@ -4718,6 +4737,7 @@ const AUTH = {
     this.el('authTitle').textContent=t;
     this.el('authName').style.display=m==='signup'?'block':'none';
     this.el('authEmailWrap').style.display=m==='reset'?'none':'block';
+    this.el('authTermsWrap').style.display=m==='signup'?'block':'none';
     this.el('authPassWrap').style.display=m==='recover'?'none':'block';
     this.el('authPass2Wrap').style.display=m==='reset'?'block':'none';
     this.el('authPassLabel').textContent=m==='reset'?'Nova senha':'Senha';
@@ -4784,6 +4804,7 @@ const AUTH = {
     const pass=this.el('authPass').value;
     const name=this.el('authNameInput').value.trim();
     if(!email || !/^\S+@\S+\.\S+$/.test(email)){ this.msg('Digite um e-mail válido.','err'); return; }
+    if(this.mode==='signup' && !this.el('authTerms').checked){ this.msg('Para criar a conta, marque que leu e aceita os Termos de Uso e a Política de Privacidade.','err'); return; }
     if(this.mode!=='recover' && pass.length<6){ this.msg(this.mode==='signup'?'A senha deve ter pelo menos 6 caracteres.':'Digite sua senha.','err'); return; }
     this.busy=true; this.el('authSubmit').disabled=true; this.msg('Aguarde...');
     try{
@@ -5796,49 +5817,37 @@ const DEFAULT_PUBLIC_PLANS = [
     key: '24H',
     name: 'Plano 24 Horas',
     label: 'Plano 24 Horas',
-    amount: 4.99,
-    period: '/24h',
+    amount: 2.00,
+    period: '/1 dia',
     durationMs: 24 * 60 * 60 * 1000,
     badge: 'Acesso Rápido',
     featured: false,
     active: true,
-    desc: 'Acesso completo por 24 horas corridas após a ativação. Libera todos os 12 temas do catálogo, o Gerador Automático de Desafios por IA, criação ilimitada de desafios e salas online para convidar amigos.'
+    desc: 'Acesso completo durante 24 horas corridas após a ativação, liberando todos os temas do catálogo, o gerador automático de desafios por IA, a criação ilimitada de desafios e as salas online.'
+  },
+  {
+    key: '7D',
+    name: 'Plano Semanal',
+    label: 'Plano Semanal',
+    amount: 5.00,
+    period: '/1 semana',
+    durationMs: 7 * 24 * 60 * 60 * 1000,
+    badge: 'Semanal',
+    featured: false,
+    active: true,
+    desc: 'Liberação total durante 7 dias com todos os temas desbloqueados, gerador automático de desafios por IA, criação ilimitada de desafios e salas online com convidados.'
   },
   {
     key: '30D',
-    name: 'Plano 30 Dias',
-    label: 'Plano 30 Dias',
-    amount: 19.90,
-    period: '/30 dias',
+    name: 'Plano Mensal',
+    label: 'Plano Mensal',
+    amount: 10.00,
+    period: '/1 mês',
     durationMs: 30 * 24 * 60 * 60 * 1000,
-    badge: 'Mensal',
-    featured: false,
-    active: true,
-    desc: 'Liberação total por 30 dias. Todos os temas exclusivos desbloqueados, Gerador Automático de Desafios por IA, desafios manuais ilimitados e salas online onde seus convidados cadastrados jogam de graça.'
-  },
-  {
-    key: '1AN',
-    name: 'Plano 1 Ano',
-    label: 'Plano 1 Ano',
-    amount: 149.90,
-    period: '/1 ano',
-    durationMs: 365 * 24 * 60 * 60 * 1000,
     badge: 'Mais Escolhido',
     featured: true,
     active: true,
-    desc: '365 dias de acesso irrestrito com economia superior a 37%. Catálogo completo, atualizações contínuas, Gerador Automático por IA e salas online ilimitadas.'
-  },
-  {
-    key: 'VIT',
-    name: 'Plano Vitalício',
-    label: 'Plano Vitalício',
-    amount: 297.00,
-    period: ' pagamento único',
-    durationMs: 0,
-    badge: 'Para Sempre',
-    featured: false,
-    active: true,
-    desc: 'Pague uma única vez e tenha acesso permanente, sem renovações ou mensalidades. Todos os temas exclusivos, Gerador Automático por IA, criação ilimitada e salas online para sempre.'
+    desc: 'Acesso irrestrito durante 30 dias ao catálogo completo, atualizações contínuas, gerador automático por IA e salas online.'
   }
 ];
 
@@ -6305,6 +6314,7 @@ function renderPlansSection(expired){
 
       ${adminPanelHtml}
       <div class="plans-grid">${cardsHtml}</div>
+      <p class="plans-legal-note">Pagamento único via Pix, sem renovação automática. Ao contratar, você concorda com os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</p>
       ${renderPixCheckoutModal()}
     </section>`;
 }
