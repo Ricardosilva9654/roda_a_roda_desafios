@@ -4738,13 +4738,22 @@ const AUTH = {
   },
   msg(text,kind){ const m=this.el('authMsg'); m.textContent=text||''; m.className='auth-msg'+(kind?' '+kind:''); },
   friendly(err){
+    try{ console.error('Auth error ('+this.mode+'):', err, err && err.json); }catch(e){}
     if(this.mode==='reset') return 'Este link de recuperação expirou ou já foi usado. Peça um novo em “Esqueci minha senha”.';
+    const status=Number(err && (err.status || (err.json && err.json.code))) || 0;
     const raw=String((err && ((err.json && (err.json.error_description||err.json.msg||err.json.error)) || err.message)) || err || '').toLowerCase();
+    if(status===429 || raw.includes('seconds') || raw.includes('rate limit') || raw.includes('too many')) return 'Muitas tentativas seguidas. Aguarde cerca de 1 minuto e tente de novo.';
+    if(this.mode==='recover'){
+      if(status===404 || raw.includes('not found') || raw.includes('no user')) return 'Este e-mail não está cadastrado. Confira o endereço ou crie uma conta grátis.';
+      if(raw.includes('sending') || raw.includes('smtp') || raw.includes('email') || status>=500) return 'O servidor não conseguiu enviar o e-mail agora. Tente novamente em alguns minutos.';
+      if(raw.includes('network')||raw.includes('fetch')||raw.includes('failed')) return 'Falha de conexão. Tente novamente.';
+      return 'Não foi possível enviar o link'+(status?' (erro '+status+')':'')+'. Tente novamente em alguns minutos.';
+    }
     if(raw.includes('not confirmed')||raw.includes('confirm')) return 'Confirme seu e-mail (veja a caixa de entrada e o spam) antes de entrar.';
-    if(raw.includes('invalid')||raw.includes('no user')||raw.includes('password')) return 'E-mail ou senha incorretos.';
+    if(this.mode==='login' && (raw.includes('invalid')||raw.includes('no user')||raw.includes('password'))) return 'E-mail ou senha incorretos.';
     if(raw.includes('already')||raw.includes('registered')) return 'Este e-mail já está cadastrado. Clique em “Já tem conta? Entrar”.';
     if(raw.includes('network')||raw.includes('fetch')) return 'Falha de conexão. Tente novamente.';
-    return 'Não foi possível concluir. Verifique os dados e tente novamente.';
+    return 'Não foi possível concluir'+(status?' (erro '+status+')':'')+'. Verifique os dados e tente novamente.';
   },
   async submit(){
     if(this.busy) return;
