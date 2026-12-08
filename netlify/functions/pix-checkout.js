@@ -64,10 +64,9 @@ function httpRequest(targetUrl, options = {}) {
 
 
 const DEFAULT_PLANS = [
-  { key: "24H", name: "Plano 24 Horas", label: "Plano 24 Horas", amount: 4.99, durationMs: 24 * 60 * 60 * 1000 },
-  { key: "30D", name: "Plano 30 Dias", label: "Plano 30 Dias", amount: 19.90, durationMs: 30 * 24 * 60 * 60 * 1000 },
-  { key: "1AN", name: "Plano 1 Ano", label: "Plano 1 Ano", amount: 149.90, durationMs: 365 * 24 * 60 * 60 * 1000 },
-  { key: "VIT", name: "Plano Vitalício", label: "Plano Vitalício", amount: 297.00, durationMs: 0 }
+  { key: "24H", name: "Plano 24 Horas", label: "Plano 24 Horas", amount: 2.00, durationMs: 24 * 60 * 60 * 1000 },
+  { key: "7D", name: "Plano Semanal", label: "Plano Semanal", amount: 5.00, durationMs: 7 * 24 * 60 * 60 * 1000 },
+  { key: "30D", name: "Plano Mensal", label: "Plano Mensal", amount: 10.00, durationMs: 30 * 24 * 60 * 60 * 1000 }
 ];
 
 function jsonReply(statusCode, body) {
@@ -93,7 +92,7 @@ let cachedPixPlansAt = 0;
 async function loadPlansCatalog(reqUrl, context) {
   const now = Date.now();
   if (cachedPixPlans && (now - cachedPixPlansAt) < 60000) return cachedPixPlans;
-  if (process.env.PLANS_CATALOG_JSON) {
+  if (!process.env.NETLIFY_AUTH_TOKEN && process.env.PLANS_CATALOG_JSON) {
     try {
       const parsed = JSON.parse(process.env.PLANS_CATALOG_JSON);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -140,7 +139,11 @@ async function loadPlansCatalog(reqUrl, context) {
           const prodVal = vals.find((v) => v.context === "production" || v.context === "all") || vals[0];
           if (prodVal && prodVal.value) {
             const parsed = JSON.parse(prodVal.value);
-            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              cachedPixPlans = parsed;
+              cachedPixPlansAt = now;
+              return parsed;
+            }
           }
         }
       }

@@ -68,50 +68,43 @@ const DEFAULT_PLANS = [
     key: "24H",
     name: "Plano 24 Horas",
     label: "Plano 24 Horas",
-    amount: 4.99,
-    period: "/24h",
+    amount: 2.00,
+    period: "/1 dia",
     durationMs: 24 * 60 * 60 * 1000,
     badge: "Acesso Rápido",
     featured: false,
     active: true,
-    desc: "Acesso completo por 24 horas corridas após a ativação. Libera todos os 12 temas do catálogo, o Gerador Automático de Desafios por IA, criação ilimitada de desafios e salas online para convidar amigos."
+    desc: "Acesso completo durante 24 horas corridas após a ativação, liberando todos os temas do catálogo, o gerador automático de desafios por IA, a criação ilimitada de desafios e as salas online."
+  },
+  {
+    key: "7D",
+    name: "Plano Semanal",
+    label: "Plano Semanal",
+    amount: 5.00,
+    period: "/1 semana",
+    durationMs: 7 * 24 * 60 * 60 * 1000,
+    badge: "Semanal",
+    featured: false,
+    active: true,
+    desc: "Liberação total durante 7 dias com todos os temas desbloqueados, gerador automático de desafios por IA, criação ilimitada de desafios e salas online com convidados."
   },
   {
     key: "30D",
-    name: "Plano 30 Dias",
-    label: "Plano 30 Dias",
-    amount: 19.90,
-    period: "/30 dias",
+    name: "Plano Mensal",
+    label: "Plano Mensal",
+    amount: 10.00,
+    period: "/1 mês",
     durationMs: 30 * 24 * 60 * 60 * 1000,
-    badge: "Mensal",
-    featured: false,
-    active: true,
-    desc: "Liberação total por 30 dias. Todos os temas exclusivos desbloqueados, Gerador Automático de Desafios por IA, desafios manuais ilimitados e salas online onde seus convidados cadastrados jogam de graça."
-  },
-  {
-    key: "1AN",
-    name: "Plano 1 Ano",
-    label: "Plano 1 Ano",
-    amount: 149.90,
-    period: "/1 ano",
-    durationMs: 365 * 24 * 60 * 60 * 1000,
     badge: "Mais Escolhido",
     featured: true,
     active: true,
-    desc: "365 dias de acesso irrestrito com economia superior a 37%. Catálogo completo, atualizações contínuas, Gerador Automático por IA e salas online ilimitadas."
-  },
-  {
-    key: "VIT",
-    name: "Plano Vitalício",
-    label: "Plano Vitalício",
-    amount: 297.00,
-    period: " pagamento único",
-    durationMs: 0,
-    badge: "Para Sempre",
-    featured: false,
-    active: true,
-    desc: "Pague uma única vez e tenha acesso permanente, sem renovações ou mensalidades. Todos os temas exclusivos, Gerador Automático por IA, criação ilimitada e salas online para sempre."
+    desc: "Acesso irrestrito durante 30 dias ao catálogo completo, atualizações contínuas, gerador automático por IA e salas online."
   }
+];
+
+// Planos antigos: mantém válidos os códigos já emitidos para eles
+const LEGACY_PLANS = [
+  { key: "1AN", name: "Plano 1 Ano", durationMs: 365 * 24 * 60 * 60 * 1000 }
 ];
 
 const DEFAULT_FREE_PLAN = {
@@ -237,7 +230,6 @@ async function upsertNetlifyEnvVar(reqUrl, context, varKey, serializedValue) {
       timeout: 4500,
       body: JSON.stringify({
         key: varKey,
-        scopes: ["builds", "functions", "runtime"],
         values: [{ value: serializedValue, context: "all" }]
       })
     });
@@ -256,7 +248,6 @@ async function upsertNetlifyEnvVar(reqUrl, context, varKey, serializedValue) {
       body: JSON.stringify([
         {
           key: varKey,
-          scopes: ["builds", "functions", "runtime"],
           values: [{ value: serializedValue, context: "all" }]
         }
       ])
@@ -274,7 +265,8 @@ async function loadFreePlanConfig(reqUrl, context, forceFresh = false) {
     return cachedFreePlan;
   }
   let cfg = null;
-  if (!forceFresh && process.env.FREE_PLAN_CONFIG_JSON) {
+  const hasPatFree = Boolean(process.env.NETLIFY_AUTH_TOKEN);
+  if (!forceFresh && !hasPatFree && process.env.FREE_PLAN_CONFIG_JSON) {
     try {
       const parsed = JSON.parse(process.env.FREE_PLAN_CONFIG_JSON);
       if (parsed && typeof parsed === "object") cfg = Object.assign({}, DEFAULT_FREE_PLAN, parsed);
@@ -319,7 +311,8 @@ async function loadPlansCatalog(reqUrl, context, forceFresh = false) {
     return cachedPlans;
   }
   let plans = null;
-  if (!forceFresh && process.env.PLANS_CATALOG_JSON) {
+  const hasPat = Boolean(process.env.NETLIFY_AUTH_TOKEN);
+  if (!forceFresh && !hasPat && process.env.PLANS_CATALOG_JSON) {
     try {
       const parsed = JSON.parse(process.env.PLANS_CATALOG_JSON);
       if (Array.isArray(parsed) && parsed.length > 0) plans = parsed;
@@ -386,7 +379,7 @@ function parseDurationToken(token, catalog) {
       durationMs: qty * u.ms
     };
   }
-  const list = Array.isArray(catalog) ? catalog : DEFAULT_PLANS;
+  const list = (Array.isArray(catalog) ? catalog : DEFAULT_PLANS).concat(LEGACY_PLANS);
   const found = list.find((p) => String(p.key || "").toUpperCase() === t);
   if (found) {
     return {
@@ -466,6 +459,7 @@ function mapAmountOrProductToPlan(payload) {
   const text = JSON.stringify(payload || {}).toLowerCase();
   if (text.includes("vital") || text.includes("vit")) return "VIT";
   if (text.includes("1 ano") || text.includes("anual") || text.includes("1an")) return "1AN";
+  if (text.includes("semanal") || text.includes("1 semana") || text.includes("7 dias")) return "7D";
   if (text.includes("30 dias") || text.includes("mensal") || text.includes("30d")) return "30D";
   return "24H";
 }
