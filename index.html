@@ -5759,7 +5759,7 @@ async function checkPixPaymentStatus(isSilent){
         action: 'check_pix',
         paymentId: S.pixModal.paymentId,
         deviceId: getDeviceFingerprint(),
-        sessionToken: getSessionToken()
+        sessionToken: getOrCreateSessionToken()
       })
     });
     const data = await resp.json().catch(() => ({}));
@@ -5782,6 +5782,17 @@ async function checkPixPaymentStatus(isSilent){
       return;
     }
 
+    if(!resp.ok || data.ok === false){
+      const reason = (data && data.message) ? data.message : ('Erro ' + resp.status);
+      if(S.pixModal){ S.pixModal.statusText = '⚠️ ' + reason; view(); }
+      return;
+    }
+    if(data.expired && S.pixModal){
+      stopPixPolling();
+      S.pixModal.statusText = '⚠️ ' + (data.message || 'Pagamento fora do prazo.');
+      view();
+      return;
+    }
     if(!isSilent && S.pixModal){
       S.pixModal.statusText = '⏳ Pagamento ainda não compensado. Se você já pagou no banco, aguarde alguns segundos e clique em Verificar Agora.';
       view();
@@ -5793,6 +5804,34 @@ async function checkPixPaymentStatus(isSilent){
       view();
     }
   }
+}
+
+async function recoverPixPayment(){
+  const token = await CLOUD.getJwt();
+  if(!token){ S.createMsg='Entre na sua conta para recuperar o pagamento.'; AUTH.open('login'); return; }
+  S.createMsg='🔎 Procurando seu pagamento Pix aprovado...';
+  view();
+  try{
+    const resp = await fetch('/.netlify/functions/pix-checkout', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+      body: JSON.stringify({ action:'recover_pix', deviceId:getDeviceFingerprint(), sessionToken:getOrCreateSessionToken() })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if(resp.ok && data.ok && data.approved){
+      if(data.record) CLOUD.applyCloudRecord(data.record);
+      S.codeStatusOk = true;
+      S.createMsg = `🎉 Pagamento encontrado! ${store.planName} ativado na sua conta.`;
+      snd.win();
+    }else{
+      snd.wrong();
+      S.createMsg = '⚠️ ' + ((data && data.message) || 'Não foi possível recuperar agora. Tente novamente em instantes.');
+    }
+  }catch(e){
+    snd.wrong();
+    S.createMsg = '⚠️ Falha de conexão ao procurar o pagamento. Tente novamente.';
+  }
+  view();
 }
 
 function copyPixCopiaECola(){
@@ -6386,6 +6425,7 @@ function renderPlansSection(expired){
 
       ${adminPanelHtml}
       <div class="plans-grid">${cardsHtml}</div>
+      ${(isLoggedIn() && !store.unlocked) ? '<p class="plans-legal-note"><button type="button" class="btn ghost" style="font-size:13px;padding:8px 12px" data-a="recoverPix">🔁 Já paguei o Pix e meu plano não liberou</button></p>' : ''}
       <p class="plans-legal-note">Pagamento único via Pix, sem renovação automática. Ao contratar, você concorda com os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</p>
       ${renderPixCheckoutModal()}
     </section>`;
@@ -7945,6 +7985,7 @@ const A={
  showLoginForm(){ S.authMode='login'; S.createMsg=''; view(); },
  showRegisterForm(){ S.authMode='register'; S.createMsg=''; view(); },
  closePixModal(){ closePixModal(); },
+ recoverPix(){ recoverPixPayment(); },
  checkPixNow(){ checkPixPaymentStatus(false); },
  copyPixCopiaECola(){ copyPixCopiaECola(); },
  copyPixGeneratedCode(){ copyPixGeneratedCode(); },
