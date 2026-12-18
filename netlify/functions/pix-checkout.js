@@ -171,6 +171,37 @@ function generateBoundCode(email, planKey, catalog) {
   return `RRD-${plan}-${hmac.slice(0, 4)}-${hmac.slice(4, 8)}-${hmac.slice(8, 12)}`;
 }
 
+
+// Libera o plano a partir de um pagamento aprovado. O prazo conta da data de aprovação do Pix
+// (assim, repetir a consulta nunca estende o plano).
+async function activatePaidPlan({ payment, plan, planKey, userEmail, liveUser, body, identityUrl, userBearer, catalog }) {
+  const planName = plan.name || plan.label || `Plano ${planKey}`;
+  const generatedCode = generateBoundCode(userEmail, planKey, catalog);
+  const now = Date.now();
+  const approvedMs = Date.parse(payment.date_approved || "") || now;
+  const durMs = Number(plan.durationMs) || 0;
+  const expiresAt = durMs > 0 ? approvedMs + durMs : 0;
+  if (durMs > 0 && expiresAt <= now) return { expired: true, planName };
+
+  const existingUserMeta = liveUser.user_metadata || {};
+  const prevRec = existingUserMeta.rrd_license || {};
+  const updatedRecord = Object.assign({}, prevRec, {
+    userId: liveUser.id,
+    email: userEmail,
+    unlocked: true,
+    planName,
+    expiresAt,
+    activeCode: generatedCode,
+    deviceId: String((body && body.deviceId) || prevRec.deviceId || ""),
+    sessionToken: String((body && body.sessionToken) || prevRec.sessionToken || ""),
+    updatedAt: now
+  });
+  await updateSelfUserMetadata(identityUrl, userBearer, Object.assign({}, existingUserMeta, {
+    rrd_license: updatedRecord
+  }));
+  return { expired: false, planName, code: generatedCode, record: updatedRecord };
+}
+
 function resolveIdentityUrl(reqUrl, context) {
   const ctxUrl = context && context.clientContext && context.clientContext.identity && context.clientContext.identity.url;
   if (ctxUrl) return ctxUrl.replace(/\/$/, "");
@@ -365,35 +396,44 @@ exports.handler = async (event, context) => {
         return jsonReply(403, { ok: false, message: "Este pagamento pertence a outra conta." });
       }
 
-      const planName = plan.name || plan.label || `Plano ${planKey}`;
-      const generatedCode = generateBoundCode(userEmail, planKey, catalog);
-      const now = Date.now();
-      const existingUserMeta = liveUser.user_metadata || {};
-      const prevRec = existingUserMeta.rrd_license || {};
-      const durMs = Number(plan.durationMs) || 0;
+      const result = await activatePaidPlan({ payment, plan, planKey, userEmail, liveUser, body, identityUrl, userBearer, catalog });
+      if (result.expired) {
+        return jsonReply(200, { ok: true, approved: false, expired: true, message: "Este pagamento já passou do prazo do plano e não pode ser reativado." });
+      }
+      return jsonReply(200, { ok: true, approved: true, code: result.code, record: result.record });
+    }
 
-      const updatedRecord = Object.assign({}, prevRec, {
-        userId: liveUser.id,
-        email: userEmail,
-        unlocked: true,
-        planName,
-        expiresAt: durMs > 0 ? now + durMs : 0,
-        activeCode: generatedCode,
-        deviceId: String(body.deviceId || prevRec.deviceId || ""),
-        sessionToken: String(body.sessionToken || prevRec.sessionToken || ""),
-        updatedAt: now
-      });
-
-      await updateSelfUserMetadata(identityUrl, userBearer, Object.assign({}, existingUserMeta, {
-        rrd_license: updatedRecord
-      }));
-
-      return jsonReply(200, {
-        ok: true,
-        approved: true,
-        code: generatedCode,
-        record: updatedRecord
-      });
+    // Recupera um pagamento Pix aprovado que não liberou o plano (ex.: o navegador foi fechado antes da confirmação)
+    if (action === "recover_pix") {
+      let best = null;
+      for (const pl of catalog) {
+        const key = String(pl.key || "").toUpperCase();
+        if (!key) continue;
+        const ref = encodeURIComponent(`${key}|${userEmail}`);
+        const resp = await httpRequest(
+          `https://api.mercadopago.com/v1/payments/search?external_reference=${ref}&status=approved&sort=date_approved&criteria=desc&limit=5`,
+          { headers: { Authorization: `Bearer ${mpToken}` } }
+        );
+        if (!resp.ok) continue;
+        const data = await resp.json().catch(() => ({}));
+        for (const pay of (data.results || [])) {
+          if (pay.status !== "approved") continue;
+          if (String(pay.external_reference || "").toLowerCase() !== `${key}|${userEmail}`.toLowerCase()) continue;
+          const approvedMs = Date.parse(pay.date_approved || "") || 0;
+          const dur = Number(pl.durationMs) || 0;
+          const exp = dur > 0 ? approvedMs + dur : Infinity;
+          if (exp <= Date.now()) continue;
+          if (!best || exp > best.exp) best = { payment: pay, plan: pl, planKey: key, exp };
+        }
+      }
+      if (!best) {
+        return jsonReply(200, { ok: true, approved: false, message: "Não encontramos pagamento Pix aprovado e ainda válido para esta conta. Se você pagou há poucos minutos, aguarde um pouco e tente de novo." });
+      }
+      const result = await activatePaidPlan({ payment: best.payment, plan: best.plan, planKey: best.planKey, userEmail, liveUser, body, identityUrl, userBearer, catalog });
+      if (result.expired) {
+        return jsonReply(200, { ok: true, approved: false, message: "O pagamento encontrado já passou do prazo do plano." });
+      }
+      return jsonReply(200, { ok: true, approved: true, recovered: true, code: result.code, record: result.record });
     }
 
     return jsonReply(400, { ok: false, message: "Ação inválida." });
