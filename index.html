@@ -6605,12 +6605,19 @@ const NET_PING_MS = 4000;          // sinal de vida entre anfitrião e convidado
 const NET_DEAD_MS = 15000;         // sem sinal por este tempo = conexão caiu
 
 function getRejoinKey(code){
+  /* Identificação do jogador nesta sala. Fica salva por 12h, para ele voltar à mesma vaga
+     mesmo depois de sair da sala, recarregar a página ou o navegador do celular fechar a aba. */
+  const k='rrd_rejoin_'+code;
   try{
-    const k='rrd_rejoin_'+code;
-    let v=sessionStorage.getItem(k);
-    if(!v){ v=Math.random().toString(36).slice(2)+Date.now().toString(36); sessionStorage.setItem(k,v); }
-    return v;
-  }catch(e){ return 'k'+Math.random().toString(36).slice(2); }
+    const raw=localStorage.getItem(k);
+    if(raw){
+      const o=JSON.parse(raw);
+      if(o && o.v && (Date.now()-Number(o.t||0)) < 12*3600*1000) return o.v;
+    }
+  }catch(e){}
+  const v=Math.random().toString(36).slice(2)+Date.now().toString(36);
+  try{ localStorage.setItem(k, JSON.stringify({ v, t:Date.now() })); }catch(e){}
+  return v;
 }
 
 /* Mantém a tela do celular acesa durante a sala online (tela apagando derruba a conexão) */
@@ -7131,7 +7138,7 @@ function handleGuestMessage(conn, msg){
     let idx=gIdx;
     const key=String(msg.rejoinKey||'').slice(0,64);
     if(key){
-      // Jogador voltando após uma queda: reaproveita a mesma vaga/equipe
+      // Jogador voltando após uma queda (ou após sair da sala): reaproveita a mesma vaga/equipe
       const prevIdx=S.net.guests.findIndex(x=>x.rejoinKey===key);
       if(prevIdx!==-1){
         const g=S.net.guests[prevIdx];
@@ -7867,35 +7874,21 @@ const A={
 
    try{
      const sendGen = async (jwtTok) => {
-       try{
-         const resp = await fetch('/.netlify/functions/generate-deck', {
-           method: 'POST',
-           headers: {
-             'Content-Type': 'application/json',
-             'Authorization': 'Bearer ' + jwtTok
-           },
-           body: JSON.stringify({ topic, count })
-         });
-         const data = await resp.json().catch(()=>({}));
-         return { resp, data };
-       }catch(e){
-         // falha de rede: trata como erro temporário (será repetido)
-         return { resp:{ ok:false, status:0 }, data:{ ok:false, retryable:true, message:'Falha de conexão. Verifique sua internet e tente novamente.' } };
-       }
+       const resp = await fetch('/.netlify/functions/generate-deck', {
+         method: 'POST',
+         headers: {
+           'Content-Type': 'application/json',
+           'Authorization': 'Bearer ' + jwtTok
+         },
+         body: JSON.stringify({ topic, count })
+       });
+       const data = await resp.json().catch(()=>({}));
+       return { resp, data };
      };
      let { resp, data } = await sendGen(token);
      if(resp.status === 401 && CLOUD.user && typeof CLOUD.user.jwt === 'function'){
        const freshTok = await CLOUD.user.jwt(true).catch(()=>'');
-       if(freshTok){ token = freshTok; ({ resp, data } = await sendGen(freshTok)); }
-     }
-     // Erros temporários (IA ocupada, demora, rede): repete automaticamente até 3 tentativas
-     const isTemporary = () => !(resp.ok && data.ok) && !data.missingApiKey && ![400,401,403].includes(resp.status)
-       && (data.retryable || [0,429,500,502,503,504].includes(resp.status));
-     for(let attempt=2; attempt<=3 && isTemporary(); attempt++){
-       S.createMsg = `⏳ A IA está ocupada. Tentando de novo (${attempt}/3)...`;
-       view();
-       await new Promise(r=>setTimeout(r, 1200*(attempt-1)));
-       ({ resp, data } = await sendGen(token));
+       if(freshTok) ({ resp, data } = await sendGen(freshTok));
      }
      S.aiGenerating=false;
      if(!resp.ok || !data.ok || !Array.isArray(data.items)){
