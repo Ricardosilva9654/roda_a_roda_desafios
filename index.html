@@ -5130,7 +5130,8 @@ const S={
     turnLock:true, // true = cada jogador controla apenas sua equipe; false = qualquer jogador na sala pode jogar na vez
     joinInput:'',
     remoteDeckName:'Conhecimentos Gerais',
-    lastSpinAnimId:0
+    lastSpinAnimId:0,
+    retry:0, everConnected:false, lastHostSeen:0, hbTimer:null, wdTimer:null, retryTimer:null
   },
   tab:(new URLSearchParams(window.location.search).get('admin')==='1'?'plans':'play'),
   n:3,
@@ -6586,6 +6587,46 @@ function renderCreateTab(){
 const PEER_PREFIX='roda-desafios-br-';
 let lastPlayedSpinId=0;
 
+/* Servidores de conexão. Para redes móveis muito restritas (4G), um servidor TURN próprio
+   melhora muito a estabilidade: cadastre-se (ex.: metered.ca ou Cloudflare) e coloque aqui, ex.:
+   { urls:'turn:SEU_SERVIDOR:443?transport=tcp', username:'USUARIO', credential:'SENHA' } */
+const RRD_TURN_SERVERS = [];
+const RRD_STUN_SERVERS = [
+  { urls:'stun:stun.l.google.com:19302' },
+  { urls:'stun:global.stun.twilio.com:3478' }
+];
+function makePeerOptions(){
+  return { debug:0, config:{ iceServers:[...RRD_STUN_SERVERS, ...RRD_TURN_SERVERS], sdpSemantics:'unified-plan' } };
+}
+
+const GUEST_GRACE_MS = 90000;      // tempo que a vaga do jogador fica reservada após uma queda
+const GUEST_MAX_RETRIES = 8;       // tentativas de reconexão automática
+const NET_PING_MS = 4000;          // sinal de vida entre anfitrião e convidados
+const NET_DEAD_MS = 15000;         // sem sinal por este tempo = conexão caiu
+
+function getRejoinKey(code){
+  try{
+    const k='rrd_rejoin_'+code;
+    let v=sessionStorage.getItem(k);
+    if(!v){ v=Math.random().toString(36).slice(2)+Date.now().toString(36); sessionStorage.setItem(k,v); }
+    return v;
+  }catch(e){ return 'k'+Math.random().toString(36).slice(2); }
+}
+
+/* Mantém a tela do celular acesa durante a sala online (tela apagando derruba a conexão) */
+let __wakeLock=null;
+async function keepScreenAwake(){
+  try{
+    if(S.net.mode==='local' || !('wakeLock' in navigator)) return;
+    if(__wakeLock && !__wakeLock.released) return;
+    __wakeLock=await navigator.wakeLock.request('screen');
+    __wakeLock.addEventListener('release',()=>{ __wakeLock=null; });
+  }catch(e){}
+}
+function releaseScreenAwake(){
+  try{ if(__wakeLock){ __wakeLock.release(); __wakeLock=null; } }catch(e){}
+}
+
 function genRoomCode(){
   return String(Math.floor(1000 + Math.random()*9000));
 }
@@ -6607,6 +6648,9 @@ function copyTextFallback(txt, okMsg){
 
 function closeNetSession(silent=false){
   stopTurnTimer();
+  stopNetTimers();
+  releaseScreenAwake();
+  S.net.retry=0; S.net.everConnected=false; S.net.lastHostSeen=0;
   if(S.net.conns){ S.net.conns.forEach(c=>{try{c.close();}catch(e){}}); }
   if(S.net.hostConn){ try{S.net.hostConn.close();}catch(e){} }
   if(S.net.peer){ try{S.net.peer.destroy();}catch(e){} }
@@ -6649,7 +6693,7 @@ function buildSyncPayload(sndEvent=null){
     timerUnlocked:S.timerUnlocked,
     activeDeckName:currentDeck?currentDeck.topic:'Conhecimentos Gerais',
     turnLock:S.net.turnLock,
-    guests:S.net.guests,
+    guests:S.net.guests.map(g=>({peerId:g.peerId,name:g.name,avatar:g.avatar,teamIdx:g.teamIdx,offline:!!g.offline})),
     hostName:S.net.myName || S.names[0] || 'Anfitrião',
     hostTeamIdx:S.net.myTeamIdx,
     lastSpinAnimId:S.net.lastSpinAnimId,
@@ -6726,7 +6770,7 @@ function applyRemoteState(data){
     if(titleEl) titleEl.textContent = `Jogadores na sala (${S.net.guests.length+1}):`;
     if(pillsEl){
       pillsEl.innerHTML = `<span class="guest-pill">👑 ${esc(S.net.hostName||'Jogador 1 (Anfitrião)')} (Anfitrião)</span>` +
-        S.net.guests.map((g,idx)=>`<span class="guest-pill">👤 ${esc(g.name)} (Jogador ${idx+2})</span>`).join('');
+        S.net.guests.map((g,idx)=>`<span class="guest-pill">👤 ${esc(g.name)} (Jogador ${idx+2})${g.offline?' · reconectando…':''}</span>`).join('');
     }
     return;
   }
@@ -6809,45 +6853,36 @@ function startHostRoom(){
   S.names[0]=S.net.myName.trim();
   view();
 
-  const peer=new Peer(PEER_PREFIX+code, { debug:0 });
+  const peer=new Peer(PEER_PREFIX+code, makePeerOptions());
   S.net.peer=peer;
 
   peer.on('open', ()=>{
     S.net.status='open';
     S.net.statusText=`Sala ${code} ativa! Compartilhe o código ou o link com os outros jogadores.`;
+    keepScreenAwake();
+    startHostHeartbeat();
     view();
   });
 
   peer.on('connection', conn=>{
+    conn.__lastSeen = Date.now();
     conn.on('open', ()=>{
-      S.net.conns.push(conn);
-      const assignedTeam = getNextAvailableTeamIdx();
-      const playerNumber = S.net.guests.length + 2;
-      const defaultName = `Jogador ${playerNumber}`;
-      const defaultAv = AVATAR_CATALOG[(playerNumber-1)%AVATAR_CATALOG.length].id;
-      S.net.guests.push({ peerId:conn.peer, name:defaultName, avatar:defaultAv, teamIdx:assignedTeam });
-      if(assignedTeam >= 0 && assignedTeam < 5) S.avatars[assignedTeam] = defaultAv;
-      if(assignedTeam >= 0 && assignedTeam < S.n){
-        S.names[assignedTeam] = defaultName;
-      }
-      conn.send(buildSyncPayload());
-      broadcastState();
-      view();
+      conn.__lastSeen = Date.now();
+      if(!S.net.conns.includes(conn)) S.net.conns.push(conn);
+      // O jogador entra na sala quando chega o 'hello' (permite voltar para a mesma vaga)
     });
     conn.on('data', msg=>{
+      conn.__lastSeen = Date.now();
+      if(msg && (msg.type==='pong' || msg.type==='ping')) return;
       handleGuestMessage(conn, msg);
     });
-    conn.on('close', ()=>{
-      S.net.conns=S.net.conns.filter(c=>c!==conn);
-      S.net.guests=S.net.guests.filter(g=>g.peerId!==conn.peer);
-      S.net.guests.forEach((g, idx)=>{
-        g.teamIdx = idx + 1;
-        if(idx + 1 < 5) S.names[idx + 1] = g.name;
-      });
-      S.n = Math.max(2, Math.min(5, S.net.guests.length + 1));
-      broadcastState();
-      view();
-    });
+    conn.on('close', ()=> onGuestConnClosed(conn));
+    conn.on('error', ()=> onGuestConnClosed(conn));
+  });
+
+  peer.on('disconnected', ()=>{
+    // Perdeu o contato com o servidor de salas (rede móvel oscilou): reconecta sem derrubar a partida
+    setTimeout(()=>{ try{ if(S.net.peer===peer && peer.disconnected) peer.reconnect(); }catch(e){} }, 1200);
   });
 
   peer.on('error', err=>{
@@ -6855,10 +6890,64 @@ function startHostRoom(){
       startHostRoom();
       return;
     }
+    if(err && ['network','server-error','socket-error','socket-closed'].includes(err.type)){
+      setTimeout(()=>{ try{ if(S.net.peer===peer) peer.reconnect(); }catch(e){} }, 2000);
+      return;
+    }
     S.net.status='error';
     S.net.statusText='Erro na sala online: '+(err.message||err.type||'falha de rede');
     view();
   });
+}
+
+function stopNetTimers(){
+  ['hbTimer','wdTimer','retryTimer'].forEach(k=>{
+    if(S.net[k]){ clearInterval(S.net[k]); clearTimeout(S.net[k]); S.net[k]=null; }
+  });
+}
+
+function startHostHeartbeat(){
+  if(S.net.hbTimer) clearInterval(S.net.hbTimer);
+  S.net.hbTimer=setInterval(()=>{
+    if(S.net.mode!=='host') return;
+    S.net.conns.slice().forEach(c=>{
+      try{ if(c.open) c.send({type:'ping'}); }catch(e){}
+      if(Date.now()-(c.__lastSeen||0) > NET_DEAD_MS){
+        try{ c.close(); }catch(e){}
+        onGuestConnClosed(c);
+      }
+    });
+  }, NET_PING_MS);
+}
+
+function removeGuest(g){
+  S.net.guests=S.net.guests.filter(x=>x!==g);
+  S.net.guests.forEach((x, idx)=>{
+    x.teamIdx = idx + 1;
+    if(idx + 1 < 5) S.names[idx + 1] = x.name;
+  });
+  S.n = Math.max(2, Math.min(5, S.net.guests.length + 1));
+  broadcastState();
+  view();
+}
+
+function onGuestConnClosed(conn){
+  S.net.conns=S.net.conns.filter(c=>c!==conn);
+  const g=S.net.guests.find(x=>x.peerId===conn.peer);
+  if(!g) return; // já reconectou com outro canal ou já foi removido
+  const inMatch = S.ph && S.ph!=='setup';
+  if(inMatch && g.rejoinKey){
+    // Partida em andamento: reserva a vaga por um tempo, esperando o jogador voltar
+    g.offline=true;
+    g.offlineAt=Date.now();
+    setTimeout(()=>{
+      if(S.net.guests.includes(g) && g.offline) removeGuest(g);
+    }, GUEST_GRACE_MS);
+    broadcastState();
+    view();
+    return;
+  }
+  removeGuest(g);
 }
 
 function joinGuestRoom(rawCode){
@@ -6901,57 +6990,135 @@ function joinGuestRoom(rawCode){
   S.net.myTeamIdx=-2;
   view();
 
-  const peer=new Peer({ debug:0 });
+  S.net.retry=0;
+  S.net.everConnected=false;
+  guestConnect(code);
+  startGuestWatchdog(code);
+}
+
+function guestConnect(code){
+  if(S.net.mode!=='guest') return;
+  try{ if(S.net.hostConn) S.net.hostConn.close(); }catch(e){}
+  try{ if(S.net.peer) S.net.peer.destroy(); }catch(e){}
+  S.net.hostConn=null;
+  S.net.peer=null;
+  const rejoinKey=getRejoinKey(code);
+  const peer=new Peer(makePeerOptions());
   S.net.peer=peer;
+  let settled=false;
+  const fail=(reason)=>{
+    if(settled || S.net.peer!==peer) return;
+    settled=true;
+    scheduleGuestReconnect(code, reason);
+  };
 
   peer.on('open', ()=>{
     const conn=peer.connect(PEER_PREFIX+code, { reliable:true });
     S.net.hostConn=conn;
-
-    const timeoutId=setTimeout(()=>{
-      if(S.net.status==='connecting'){
-        S.net.status='error';
-        S.net.statusText=`Não foi possível encontrar a sala ${code}. Confira se o anfitrião já abriu a sala.`;
-        view();
-      }
-    }, 10000);
+    const timeoutId=setTimeout(()=>{ if(!conn.open) fail('timeout'); }, 10000);
 
     conn.on('open', ()=>{
       clearTimeout(timeoutId);
+      settled=false; // volta a valer: uma queda futura dispara a reconexão
+      S.net.retry=0;
+      S.net.everConnected=true;
+      S.net.lastHostSeen=Date.now();
       S.net.status='connected';
       S.net.statusText=`Conectado à sala ${code}!`;
-      conn.send({
-        type:'hello',
-        name: S.net.myName || ''
-      });
+      conn.send({ type:'hello', name:S.net.myName || '', rejoinKey });
+      keepScreenAwake();
       view();
     });
 
     conn.on('data', data=>{
+      S.net.lastHostSeen=Date.now();
+      if(data && data.type==='ping'){ try{ conn.send({type:'pong'}); }catch(e){} return; }
       applyRemoteState(data);
     });
 
-    conn.on('close', ()=>{
-      S.net.status='error';
-      S.net.statusText='Conexão com o anfitrião foi encerrada.';
-      view();
-    });
+    conn.on('close', ()=>{ clearTimeout(timeoutId); if(S.net.hostConn===conn) fail('close'); });
+    conn.on('error', ()=>{ clearTimeout(timeoutId); if(S.net.hostConn===conn) fail('error'); });
+  });
 
-    conn.on('error', ()=>{
-      S.net.status='error';
-      S.net.statusText='Falha na comunicação com a sala.';
-      view();
-    });
+  peer.on('disconnected', ()=>{
+    setTimeout(()=>{ try{ if(S.net.peer===peer && peer.disconnected && !settled) peer.reconnect(); }catch(e){} }, 1200);
   });
 
   peer.on('error', err=>{
-    S.net.status='error';
-    S.net.statusText='Não foi possível conectar à sala ' + code + ' (' + (err.type||'erro') + ').';
-    view();
+    const type=(err && err.type)||'erro';
+    if(type==='peer-unavailable' && !S.net.everConnected){
+      settled=true;
+      S.net.status='error';
+      S.net.statusText=`Não foi possível encontrar a sala ${code}. Confira se o anfitrião já abriu a sala.`;
+      view();
+      return;
+    }
+    fail(type);
   });
 }
 
+function scheduleGuestReconnect(code, reason){
+  if(S.net.mode!=='guest') return;
+  S.net.retry=(S.net.retry||0)+1;
+  if(S.net.retry>GUEST_MAX_RETRIES){
+    S.net.status='error';
+    S.net.statusText=`Não foi possível reconectar à sala ${code}. Toque em "Entrar na Sala" para tentar de novo.`;
+    view();
+    return;
+  }
+  S.net.status='connecting';
+  S.net.statusText=S.net.everConnected
+    ? `Conexão instável. Reconectando à sala ${code} (${S.net.retry}/${GUEST_MAX_RETRIES})...`
+    : `Conectando à sala ${code}...`;
+  view();
+  if(S.net.retryTimer) clearTimeout(S.net.retryTimer);
+  S.net.retryTimer=setTimeout(()=>guestConnect(code), Math.min(1000*S.net.retry, 5000));
+}
+
+function reconnectGuestNow(){
+  if(S.net.mode!=='guest' || !S.net.roomCode) return;
+  if(S.net.retryTimer) clearTimeout(S.net.retryTimer);
+  S.net.retry=0;
+  S.net.status='connecting';
+  S.net.statusText=`Reconectando à sala ${S.net.roomCode}...`;
+  view();
+  guestConnect(S.net.roomCode);
+}
+
+function startGuestWatchdog(code){
+  if(S.net.wdTimer) clearInterval(S.net.wdTimer);
+  S.net.wdTimer=setInterval(()=>{
+    if(S.net.mode!=='guest' || S.net.status!=='connected') return;
+    if(Date.now()-(S.net.lastHostSeen||0) > NET_DEAD_MS){
+      S.net.status='connecting';
+      scheduleGuestReconnect(code,'silêncio do anfitrião');
+    }
+  }, NET_PING_MS);
+}
+
+/* Ao voltar para o aplicativo (tela desbloqueada, troca de aba) ou quando a internet volta */
+function netResumeCheck(){
+  if(document.visibilityState && document.visibilityState!=='visible') return;
+  if(S.net.mode==='local') return;
+  keepScreenAwake();
+  if(S.net.mode==='host'){
+    try{ if(S.net.peer && S.net.peer.disconnected) S.net.peer.reconnect(); }catch(e){}
+    broadcastState();
+    return;
+  }
+  if(S.net.mode==='guest'){
+    setTimeout(()=>{
+      const c=S.net.hostConn;
+      const stale=Date.now()-(S.net.lastHostSeen||0) > 8000;
+      if(S.net.status==='error' || !c || !c.open || stale) reconnectGuestNow();
+    }, 1500);
+  }
+}
+document.addEventListener('visibilitychange', netResumeCheck);
+window.addEventListener('online', netResumeCheck);
+
 function sendGuestAction(action, payload={}){
+  if(S.net.mode==='guest' && (!S.net.hostConn || !S.net.hostConn.open)){ reconnectGuestNow(); return; }
   if(S.net.mode!=='guest' || !S.net.hostConn || !S.net.hostConn.open) return;
   S.net.hostConn.send({ type:'action', action, payload });
 }
@@ -6961,14 +7128,42 @@ function handleGuestMessage(conn, msg){
   const gIdx=S.net.guests.findIndex(g=>g.peerId===conn.peer);
 
   if(msg.type==='hello'){
-    if(gIdx!==-1){
-      const cleanName = String(msg.name||'').trim().slice(0,22);
-      if(cleanName) S.net.guests[gIdx].name = cleanName;
-      const tIdx = S.net.guests[gIdx].teamIdx;
-      if(tIdx >= 0 && tIdx < S.n){
-        S.names[tIdx] = S.net.guests[gIdx].name;
+    let idx=gIdx;
+    const key=String(msg.rejoinKey||'').slice(0,64);
+    if(key){
+      // Jogador voltando após uma queda: reaproveita a mesma vaga/equipe
+      const prevIdx=S.net.guests.findIndex(x=>x.rejoinKey===key);
+      if(prevIdx!==-1){
+        const g=S.net.guests[prevIdx];
+        const oldPeer=g.peerId;
+        if(oldPeer!==conn.peer){
+          S.net.conns.filter(c=>c!==conn && c.peer===oldPeer).forEach(c=>{ try{c.close();}catch(e){} });
+          S.net.conns=S.net.conns.filter(c=>c===conn || c.peer!==oldPeer);
+        }
+        g.peerId=conn.peer;
+        g.offline=false;
+        delete g.offlineAt;
+        idx=prevIdx;
       }
     }
+    if(idx===-1){
+      const assignedTeam = getNextAvailableTeamIdx();
+      const playerNumber = S.net.guests.length + 2;
+      const defaultName = `Jogador ${playerNumber}`;
+      const defaultAv = AVATAR_CATALOG[(playerNumber-1)%AVATAR_CATALOG.length].id;
+      S.net.guests.push({ peerId:conn.peer, name:defaultName, avatar:defaultAv, teamIdx:assignedTeam, rejoinKey:key });
+      idx=S.net.guests.length-1;
+      if(assignedTeam >= 0 && assignedTeam < 5) S.avatars[assignedTeam] = defaultAv;
+      if(assignedTeam >= 0 && assignedTeam < S.n){
+        S.names[assignedTeam] = defaultName;
+      }
+      const cleanName0 = String(msg.name||'').trim().slice(0,22);
+      if(cleanName0){
+        S.net.guests[idx].name = cleanName0;
+        if(assignedTeam >= 0 && assignedTeam < S.n) S.names[assignedTeam] = cleanName0;
+      }
+    }
+    try{ conn.send(buildSyncPayload()); }catch(e){}
     broadcastState();
     view();
     return;
@@ -7672,21 +7867,35 @@ const A={
 
    try{
      const sendGen = async (jwtTok) => {
-       const resp = await fetch('/.netlify/functions/generate-deck', {
-         method: 'POST',
-         headers: {
-           'Content-Type': 'application/json',
-           'Authorization': 'Bearer ' + jwtTok
-         },
-         body: JSON.stringify({ topic, count })
-       });
-       const data = await resp.json().catch(()=>({}));
-       return { resp, data };
+       try{
+         const resp = await fetch('/.netlify/functions/generate-deck', {
+           method: 'POST',
+           headers: {
+             'Content-Type': 'application/json',
+             'Authorization': 'Bearer ' + jwtTok
+           },
+           body: JSON.stringify({ topic, count })
+         });
+         const data = await resp.json().catch(()=>({}));
+         return { resp, data };
+       }catch(e){
+         // falha de rede: trata como erro temporário (será repetido)
+         return { resp:{ ok:false, status:0 }, data:{ ok:false, retryable:true, message:'Falha de conexão. Verifique sua internet e tente novamente.' } };
+       }
      };
      let { resp, data } = await sendGen(token);
      if(resp.status === 401 && CLOUD.user && typeof CLOUD.user.jwt === 'function'){
        const freshTok = await CLOUD.user.jwt(true).catch(()=>'');
-       if(freshTok) ({ resp, data } = await sendGen(freshTok));
+       if(freshTok){ token = freshTok; ({ resp, data } = await sendGen(freshTok)); }
+     }
+     // Erros temporários (IA ocupada, demora, rede): repete automaticamente até 3 tentativas
+     const isTemporary = () => !(resp.ok && data.ok) && !data.missingApiKey && ![400,401,403].includes(resp.status)
+       && (data.retryable || [0,429,500,502,503,504].includes(resp.status));
+     for(let attempt=2; attempt<=3 && isTemporary(); attempt++){
+       S.createMsg = `⏳ A IA está ocupada. Tentando de novo (${attempt}/3)...`;
+       view();
+       await new Promise(r=>setTimeout(r, 1200*(attempt-1)));
+       ({ resp, data } = await sendGen(token));
      }
      S.aiGenerating=false;
      if(!resp.ok || !data.ok || !Array.isArray(data.items)){
