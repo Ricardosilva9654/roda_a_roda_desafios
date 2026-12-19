@@ -112,47 +112,6 @@ function sanitizeHint(raw, fallback) {
   return s || fallback;
 }
 
-function plainText(raw) {
-  return String(raw || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toUpperCase()
-    .replace(/[^A-Z0-9 ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// Uma dica "entrega" a resposta se contém a palavra, ou algum termo parecido com ela
-function leakyToken(token, wordTokens) {
-  return wordTokens.some((wt) => {
-    if (wt.length >= 3 && token === wt) return true;
-    if (wt.length < 4 || token.length < 3) return false;
-    return wt.length >= 5 && token.length >= 5 && (token.startsWith(wt.slice(0, 5)) || wt.startsWith(token.slice(0, 5)));
-  });
-}
-
-// Dicas de formato "entrega a resposta": "Atual presidente...", "Quem é...", "Capital de..."
-function weakHint(hint) {
-  return /^(ATUAL|ATUAIS|QUEM E|QUEM FOI|CAPITAL DE|CAPITAL DO|CAPITAL DA)\b/.test(plainText(hint));
-}
-
-function hintLeaks(hint, word) {
-  const w = plainText(word);
-  const h = plainText(hint);
-  if (!w || !h) return false;
-  if ((" " + h + " ").includes(" " + w + " ")) return true;
-  const wordTokens = w.split(" ");
-  return h.split(" ").some((t) => leakyToken(t, wordTokens));
-}
-
-function maskHint(hint, word) {
-  const wordTokens = plainText(word).split(" ");
-  return String(hint || "")
-    .split(/\s+/)
-    .map((tok) => (leakyToken(plainText(tok), wordTokens) ? "___" : tok))
-    .join(" ");
-}
-
 exports.handler = async (event, context) => {
   try {
     const rawHeaders = event.headers || {};
@@ -208,24 +167,17 @@ exports.handler = async (event, context) => {
     const openaiKey = process.env.OPENAI_API_KEY || "";
     const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
 
-    // Pede alguns itens a mais, pois as dicas que entregam a resposta são descartadas
-    const askCount = Math.min(30, count + 2);
-    const prompt = `Você é um criador de desafios para o jogo Roda a Roda em português do Brasil. O jogo é uma competição: a graça é a dica ser DIFÍCIL e fazer o jogador pensar.
-Crie exatamente ${askCount} itens inéditos e variados sobre o tema: "${topic}".
-
+    const prompt = `Você é um criador de desafios para o jogo Roda a Roda em português do Brasil.
+Crie exatamente ${count} itens inéditos e variados sobre o tema: "${topic}".
 Regras obrigatórias:
 - Responda APENAS com um JSON válido no formato: {"items":[{"hint":"Dica curta","word":"PALAVRA OU EXPRESSAO"}]}
 - "word" deve ter entre 4 e 26 caracteres, apenas letras de A a Z sem acentos ou cedilha (ex: SAO PAULO, FOTOGRAFIA, FUTEBOL), sem pontuação.
-- "hint" tem no máximo 45 caracteres e deve ser INDIRETA e DESAFIADORA: use uma característica curiosa, uma consequência, o contexto, a época ou um detalhe que só quem conhece o assunto liga à resposta. A dica não pode ser a definição óbvia da palavra.
-- NUNCA escreva na dica a palavra da resposta, nenhuma parte dela, nem palavras da mesma família.
-- NUNCA use dicas que identificam a resposta diretamente, como "Atual presidente do Brasil", "Capital da França" ou "Quem é fulano". Evite começar com "Atual", "Quem é" ou "Capital de".
-- Varie o estilo: charada, curiosidade, consequência, contexto histórico, comparação.
-- Não repita palavras.
-
-Exemplos de dicas ruins e boas:
-- Resposta TORRE EIFFEL: ruim "Monumento famoso de Paris"; boa "Ferro, 1889 e uma feira mundial".
-- Resposta PIX: ruim "Pagamento instantâneo brasileiro"; boa "Dispensa boleto e funciona de madrugada".
-- Resposta INFLACAO: ruim "Aumento geral dos preços"; boa "O real compra menos a cada mês".`;
+- "hint" deve ser uma pista DIFÍCIL e indireta, com no máximo 45 caracteres. A dica deve exigir raciocínio, associação ou conhecimento; nunca pode revelar, definir diretamente, traduzir, rimar com, conter parte da palavra, nem citar sinônimo óbvio.
+- PROIBIDO usar dicas fáceis como "esporte com bola" para FUTEBOL, "animal que late" para CACHORRO ou "capital da França" para PARIS.
+- Prefira referências contextuais, metáforas discretas, curiosidades menos conhecidas ou relações indiretas. Exemplo: para "FOTOGRAFIA", use "Memória que depende da luz"; para "VULCÃO", use "Montanha de humor imprevisível".
+- Não inclua a palavra-resposta nem suas formas no texto da dica. Não entregue a resposta por associação imediata.
+- Varie o tipo de raciocínio exigido e mantenha a dica desafiadora, mas justa para o tema.
+- Não repita palavras.`;
 
     let rawText = "";
     let aiQuota = null;
@@ -327,27 +279,16 @@ Exemplos de dicas ruins e boas:
     const parsed = JSON.parse(cleanedJson);
     const list = Array.isArray(parsed.items) ? parsed.items : (Array.isArray(parsed) ? parsed : []);
     const seen = new Set();
-    const good = [];
-    const leaky = [];
+    const normalized = [];
 
     for (const it of list) {
       const w = sanitizeWord(it.word || it.palavra);
-      const rawHint = it.hint || it.dica;
-      if (w.length < 3 || seen.has(w)) continue;
-      seen.add(w);
-      const h = sanitizeHint(rawHint, topic);
-      if (hintLeaks(h, w) || weakHint(h)) {
-        leaky.push({ hint: sanitizeHint(maskHint(h, w), topic), word: w });
-      } else {
-        good.push({ hint: h, word: w });
+      const h = sanitizeHint(it.hint || it.dica, topic);
+      if (w.length >= 3 && !seen.has(w)) {
+        seen.add(w);
+        normalized.push({ hint: h, word: w });
       }
-    }
-
-    // Prioriza as dicas que não entregam a resposta; só completa com as "mascaradas" se faltar
-    const normalized = good.slice(0, count);
-    for (const it of leaky) {
       if (normalized.length >= count) break;
-      normalized.push(it);
     }
 
     if (!normalized.length) {
